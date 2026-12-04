@@ -138,6 +138,10 @@
               <p id="embed-metrics" class="metrics-text"></p>
             </div>
             <div class="action-row">
+              <div class="mode-switch" role="group" aria-label="Output mode">
+                <button id="mode-invisible-btn" class="mode-btn is-active" type="button">Invisible</button>
+                <button id="mode-qr-portrait-btn" class="mode-btn" type="button">QR Portrait (GPay)</button>
+              </div>
               <button id="test-scan-btn" class="secondary-btn" type="button">Test in Scanner</button>
               <button id="download-btn" class="primary-btn" type="button">Download PNG</button>
             </div>
@@ -159,8 +163,8 @@
                 <canvas id="canvas-watermarked"></canvas>
               </div>
               <figcaption>
-                <span>FacePay Portrait</span>
-                <span class="badge badge-dark">Hidden data</span>
+                <span id="output-caption">FacePay Portrait</span>
+                <span id="output-badge" class="badge badge-dark">Hidden data</span>
               </figcaption>
             </figure>
           </div>
@@ -242,7 +246,7 @@
             </div>
 
             <div class="field amount-field">
-              <label for="pay-amount">Payment Amount (INR)</label>
+              <label for="pay-amount">Payment Amount (INR, optional)</label>
               <div class="amount-input-wrap">
                 <span class="currency-prefix">₹</span>
                 <input
@@ -251,7 +255,7 @@
                   min="1"
                   max="100000"
                   step="0.01"
-                  placeholder="0.00"
+                  placeholder="Enter amount or leave blank"
                 />
               </div>
             </div>
@@ -278,13 +282,6 @@
                 <a class="app-pill is-disabled" data-scheme="phonepe://pay" href="#" aria-disabled="true">PhonePe</a>
                 <a class="app-pill is-disabled" data-scheme="paytmmp://pay" href="#" aria-disabled="true">Paytm</a>
               </div>
-            </div>
-
-            <div id="pay-qr-wrap" class="pay-qr-wrap hidden">
-              <canvas id="canvas-pay-qr" aria-label="Payment UPI QR code"></canvas>
-              <p class="notice-text">
-                On desktop? Scan this QR directly with Google Pay, PhonePe, or Paytm on your phone.
-              </p>
             </div>
 
             <p id="upi-launch-note" class="notice-text">

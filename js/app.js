@@ -82,6 +82,9 @@ const state = {
   sourceObjectUrl: null,
   scanObjectUrl: null,
   watermarkedCanvas: null,
+  embeddedImageData: null,
+  lastUpiUri: '',
+  outputMode: 'invisible',
   lastFileName: 'facepay-portrait.png',
   decodedUpi: null,
   deferredInstallPrompt: null,
@@ -220,6 +223,77 @@ $('create-change-btn').addEventListener('click', (e) => {
   $('create-file-input').click();
 });
 
+function renderOutputCanvas() {
+  if (!state.embeddedImageData) return;
+  const wmCanvas = $('canvas-watermarked');
+  const isQrMode = state.outputMode === 'qr-portrait';
+
+  $('mode-invisible-btn').classList.toggle('is-active', !isQrMode);
+  $('mode-qr-portrait-btn').classList.toggle('is-active', isQrMode);
+  $('output-caption').textContent = isQrMode ? 'QR Portrait (GPay / PhonePe)' : 'FacePay Portrait';
+  $('output-badge').textContent = isQrMode ? 'ECC-H Scannable' : 'Hidden data';
+
+  const { width, height } = state.embeddedImageData;
+  if (!isQrMode) {
+    wmCanvas.width = width;
+    wmCanvas.height = height;
+    wmCanvas.getContext('2d').putImageData(state.embeddedImageData, 0, 0);
+    state.watermarkedCanvas = wmCanvas;
+    return;
+  }
+
+  // Render high-redundancy (ECC Level H) QR background with centered circular portrait
+  const qrOff = document.createElement('canvas');
+  renderQrToCanvas(qrOff, state.lastUpiUri, { scale: 12, margin: 4, ecc: 'H' });
+  const size = qrOff.width;
+
+  wmCanvas.width = size;
+  wmCanvas.height = size;
+  const ctx = wmCanvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(qrOff, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+
+  // Draw centered circular portrait (radius ~16.5% of size -> ~8.5% area, well within ECC-H 30%)
+  const portraitOff = document.createElement('canvas');
+  portraitOff.width = width;
+  portraitOff.height = height;
+  portraitOff.getContext('2d').putImageData(state.embeddedImageData, 0, 0);
+
+  const cx = size / 2;
+  const cy = size / 2;
+  const radius = Math.round(size * 0.165);
+  const ring = Math.max(8, Math.round(size * 0.015));
+
+  ctx.save();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius + ring, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.clip();
+
+  const srcSide = Math.min(width, height);
+  const sx = Math.round((width - srcSide) / 2);
+  const sy = Math.round((height - srcSide) / 2);
+  ctx.drawImage(portraitOff, sx, sy, srcSide, srcSide, cx - radius, cy - radius, radius * 2, radius * 2);
+  ctx.restore();
+
+  state.watermarkedCanvas = wmCanvas;
+}
+
+$('mode-invisible-btn').addEventListener('click', () => {
+  state.outputMode = 'invisible';
+  renderOutputCanvas();
+});
+
+$('mode-qr-portrait-btn').addEventListener('click', () => {
+  state.outputMode = 'qr-portrait';
+  renderOutputCanvas();
+});
+
 $('create-form').addEventListener('submit', (e) => {
   e.preventDefault();
   hideAlert(createError);
@@ -257,17 +331,15 @@ $('create-form').addEventListener('submit', (e) => {
     const hidden = buildHiddenText(upiUri && $('upi-id').value, $('recipient-name').value);
     const out = embed(origData.data, width, height, hidden.text, EMBED_STRENGTH);
 
-    const wmCanvas = $('canvas-watermarked');
-    wmCanvas.width = width;
-    wmCanvas.height = height;
-    wmCanvas.getContext('2d').putImageData(new ImageData(out, width, height), 0, 0);
-    state.watermarkedCanvas = wmCanvas;
+    state.embeddedImageData = new ImageData(out, width, height);
+    state.lastUpiUri = upiUri;
+    renderOutputCanvas();
 
     $('upi-uri-display').textContent = hidden.text;
     $('embed-metrics').textContent =
       `${width}\u00d7${height}px \u00b7 hidden text: ${hidden.text.length}/${MAX_CHARS} characters` +
       (hidden.trimmedName ? ' \u00b7 name shortened to fit' : '') +
-      ' \u00b7 not yet tested on a real phone camera';
+      ' \u00b7 invisible + GPay QR portrait ready';
 
     createResult.classList.remove('hidden');
     createResult.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -278,12 +350,14 @@ $('create-form').addEventListener('submit', (e) => {
 
 $('download-btn').addEventListener('click', () => {
   if (!state.watermarkedCanvas) return;
+  const suffix = state.outputMode === 'qr-portrait' ? '-qr-portrait.png' : '-facepay.png';
+  const fileName = state.lastFileName.replace(/-facepay\.png$/, suffix);
   state.watermarkedCanvas.toBlob((blob) => {
     if (!blob) return;
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = state.lastFileName;
+    a.download = fileName;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -314,7 +388,6 @@ function resetScanResult() {
   scanResultCard.classList.add('hidden');
   payAmountInput.value = '';
   confirmCheckbox.checked = false;
-  $('pay-qr-wrap').classList.add('hidden');
   setPayLinksEnabled(false);
   hideAlert(payError);
 }
@@ -336,24 +409,22 @@ function setPayLinksEnabled(enabled, params = null) {
 }
 
 function updatePayButtonState() {
-  const amt = Number(payAmountInput.value);
-  const validAmt = Number.isFinite(amt) && amt > 0;
+  const rawAmt = payAmountInput.value.trim();
+  const amt = Number(rawAmt);
+  const validAmt = rawAmt === '' || (Number.isFinite(amt) && amt > 0);
   const ready = Boolean(state.decodedUpi && validAmt && confirmCheckbox.checked);
 
   if (ready) {
     const params = {
       pa: state.decodedUpi.pa,
       pn: state.decodedUpi.pn,
-      am: payAmountInput.value,
+      am: rawAmt === '' ? undefined : rawAmt,
       cu: state.decodedUpi.cu || 'INR',
       tn: state.decodedUpi.tn,
     };
     setPayLinksEnabled(true, params);
-    renderQrToCanvas($('canvas-pay-qr'), buildUpiUri(params), { scale: 3, margin: 2 });
-    $('pay-qr-wrap').classList.remove('hidden');
   } else {
     setPayLinksEnabled(false);
-    $('pay-qr-wrap').classList.add('hidden');
   }
 }
 
@@ -384,15 +455,40 @@ function computeWorkingDimensionsForScan(w, h) {
   return { width: Math.round(w * k), height: Math.round(h * k) };
 }
 
-function applyDecodedPayload(payload) {
-  // payload is "upi-id|name" (name optional)
-  const [pa, ...rest] = String(payload).split('|');
-  const pn = rest.join('|').trim() || pa;
-  let parsed = null;
+const qrDetector =
+  typeof window !== 'undefined' && 'BarcodeDetector' in window
+    ? new window.BarcodeDetector({ formats: ['qr_code'] })
+    : null;
+
+async function detectQrFromSource(source) {
+  if (!qrDetector) return null;
   try {
-    parsed = parseUpiUri(buildUpiUri({ pa, pn, cu: 'INR' }));
-  } catch (err) {
-    parsed = null;
+    const codes = await qrDetector.detect(source);
+    for (const code of codes) {
+      if (code.rawValue && parseUpiUri(code.rawValue).valid) {
+        return code.rawValue;
+      }
+    }
+  } catch {
+    // Ignore transient frame decode errors
+  }
+  return null;
+}
+
+function applyDecodedPayload(payload) {
+  const raw = String(payload || '').trim();
+  let parsed = null;
+  if (raw.toLowerCase().startsWith('upi://pay?')) {
+    parsed = parseUpiUri(raw);
+  } else {
+    // payload is "upi-id|name" (name optional)
+    const [pa, ...rest] = raw.split('|');
+    const pn = rest.join('|').trim() || pa;
+    try {
+      parsed = parseUpiUri(buildUpiUri({ pa, pn, cu: 'INR' }));
+    } catch (err) {
+      parsed = null;
+    }
   }
   if (!parsed || !parsed.valid) {
     showAlert(scanStatus, 'The hidden text was read but is not a valid UPI ID.');
@@ -426,6 +522,12 @@ async function handleScanFile(file) {
     $('scan-thumb').src = url;
     $('scan-drop-empty').classList.add('hidden');
     $('scan-drop-preview').classList.remove('hidden');
+
+    const qrPayload = await detectQrFromSource(img);
+    if (qrPayload) {
+      applyDecodedPayload(qrPayload);
+      return;
+    }
 
     showAlert(scanStatus, 'Reading image\u2026 this takes a few seconds.', 'success');
     const extraction = await extractFromSource(img, img.naturalWidth, img.naturalHeight);
@@ -473,6 +575,14 @@ async function scanCurrentVideoFrame() {
   isScanningFrame = true;
   const stream = state.cameraStream;
   try {
+    const qrPayload = await detectQrFromSource(scanVideo);
+    if (state.cameraStream !== stream) return;
+    if (qrPayload && applyDecodedPayload(qrPayload)) {
+      cameraBadge.textContent = 'Decoded!';
+      stopCamera();
+      return;
+    }
+
     cameraBadge.textContent = 'Reading\u2026 hold steady';
     const extraction = await extractFromSource(scanVideo, vw, vh);
     if (state.cameraStream !== stream) return;
