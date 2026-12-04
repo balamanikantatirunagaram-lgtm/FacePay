@@ -49,12 +49,34 @@ function getWorker() {
   }
   return worker;
 }
+const READ_TIMEOUT_MS = 45000;
+function resetWorker() {
+  if (worker) worker.terminate();
+  worker = null;
+  for (const w of workerWaiters.values()) w.reject(new Error('Reader restarted'));
+  workerWaiters.clear();
+}
 function detectInWorker(imageData) {
   const gray = toGray(imageData.data, imageData.width, imageData.height);
   const id = ++workerSeq;
   return new Promise((resolve, reject) => {
-    workerWaiters.set(id, { resolve, reject });
-    getWorker().postMessage({ id, buf: gray.buffer, w: imageData.width, h: imageData.height }, [gray.buffer]);
+    const timer = setTimeout(() => {
+      if (workerWaiters.has(id)) {
+        resetWorker();
+        reject(new Error('Read took over 45 s and was stopped'));
+      }
+    }, READ_TIMEOUT_MS);
+    workerWaiters.set(id, {
+      resolve: (v) => { clearTimeout(timer); resolve(v); },
+      reject: (e) => { clearTimeout(timer); reject(e); },
+    });
+    try {
+      getWorker().postMessage({ id, buf: gray.buffer, w: imageData.width, h: imageData.height }, [gray.buffer]);
+    } catch (err) {
+      clearTimeout(timer);
+      workerWaiters.delete(id);
+      reject(err);
+    }
   });
 }
 
@@ -367,21 +389,25 @@ confirmCheckbox.addEventListener('change', () => {
   updatePayButtonState();
 });
 
-async function extractFromSource(source, width, height) {
-  const target = computeWorkingDimensionsForScan(width, height);
+// Camera frames: cycle the reading size (1x, 1.6x, 0.7x) so both small and large
+// pictures in the frame get searched. Uploads use 1x.
+async function extractFromSource(source, width, height, zoom = 1, cap = 1000) {
+  const base = Math.min(1, cap / Math.max(width, height));
+  const k = base * zoom;
+  const target = { width: Math.max(64, Math.round(width * k)), height: Math.max(64, Math.round(height * k)) };
   const offscreen = document.createElement('canvas');
   offscreen.width = target.width;
   offscreen.height = target.height;
   const ctx = offscreen.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(source, 0, 0, target.width, target.height);
   const r = await detectInWorker(ctx.getImageData(0, 0, target.width, target.height));
-  return r.text ? { found: true, payload: r.text } : { found: false };
-}
-
-// Never upscale a scan; shrink only very large frames to keep decoding fast.
-function computeWorkingDimensionsForScan(w, h) {
-  const k = Math.min(1, 1280 / Math.max(w, h));
-  return { width: Math.round(w * k), height: Math.round(h * k) };
+  return {
+    found: Boolean(r.text),
+    payload: r.text,
+    score: r.score,
+    ms: r.ms,
+    size: `${target.width}x${target.height}`,
+  };
 }
 
 function applyDecodedPayload(payload) {
@@ -428,7 +454,7 @@ async function handleScanFile(file) {
     $('scan-drop-preview').classList.remove('hidden');
 
     showAlert(scanStatus, 'Reading image\u2026 this takes a few seconds.', 'success');
-    const extraction = await extractFromSource(img, img.naturalWidth, img.naturalHeight);
+    const extraction = await extractFromSource(img, img.naturalWidth, img.naturalHeight, 1, 1280);
     hideAlert(scanStatus);
     if (!extraction.found) {
       showAlert(
@@ -464,6 +490,21 @@ function stopCamera() {
   isScanningFrame = false;
 }
 
+const ZOOMS = [1, 1.6, 0.7];
+let readCount = 0;
+let bestScore = 0;
+const camDiag = document.createElement('p');
+camDiag.id = 'camera-diag';
+camDiag.className = 'notice-text';
+camDiag.style.fontFamily = 'ui-monospace, monospace';
+camDiag.style.fontSize = '12px';
+camDiag.style.overflowWrap = 'anywhere';
+cameraBadge.closest('.camera-wrap')?.appendChild(camDiag);
+
+function setDiag(text) {
+  camDiag.textContent = text;
+}
+
 async function scanCurrentVideoFrame() {
   if (isScanningFrame || !state.cameraStream || scanVideo.readyState < 2) return;
   const vw = scanVideo.videoWidth;
@@ -472,18 +513,30 @@ async function scanCurrentVideoFrame() {
 
   isScanningFrame = true;
   const stream = state.cameraStream;
+  const zoom = ZOOMS[readCount % ZOOMS.length];
+  readCount += 1;
+  const t0 = Date.now();
   try {
     cameraBadge.textContent = 'Reading\u2026 hold steady';
-    const extraction = await extractFromSource(scanVideo, vw, vh);
+    setDiag(`camera ${vw}x${vh} | read #${readCount} at ${zoom}x | working\u2026`);
+    const ex = await extractFromSource(scanVideo, vw, vh, zoom);
     if (state.cameraStream !== stream) return;
-    if (extraction.found && applyDecodedPayload(extraction.payload)) {
+    bestScore = Math.max(bestScore, ex.score || 0);
+    const lock = ex.score >= 8 ? 'pattern found' : 'no pattern';
+    setDiag(
+      `camera ${vw}x${vh} | read #${readCount} at ${zoom}x (${ex.size}) | ${(ex.ms / 1000).toFixed(1)} s | score ${ex.score.toFixed(1)} (${lock}) | best ${bestScore.toFixed(1)} | ${ex.found ? 'decoded' : 'not decoded'}`
+    );
+    if (ex.found && applyDecodedPayload(ex.payload)) {
       cameraBadge.textContent = 'Decoded!';
       stopCamera();
+    } else if (ex.score >= 8) {
+      cameraBadge.textContent = 'Pattern seen, unreadable. Hold steady, avoid glare';
     } else {
-      cameraBadge.textContent = 'Scanning\u2026 hold flat, fill the frame';
+      cameraBadge.textContent = 'No pattern. Move closer so the picture fills the frame';
     }
   } catch (err) {
-    cameraBadge.textContent = 'Scanning\u2026';
+    cameraBadge.textContent = 'Reader problem, retrying';
+    setDiag(`camera ${vw}x${vh} | read #${readCount} | error: ${err.message} | ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   } finally {
     isScanningFrame = false;
   }
@@ -517,6 +570,9 @@ async function startCamera() {
     scanVideo.srcObject = stream;
     await scanVideo.play();
     cameraBadge.textContent = 'Auto-scanning…';
+    readCount = 0;
+    bestScore = 0;
+    setDiag('camera started, waiting for first frame');
 
     state.cameraTimer = setInterval(scanCurrentVideoFrame, 700);
   } catch (err) {
