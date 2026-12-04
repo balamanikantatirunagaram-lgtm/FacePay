@@ -58,7 +58,7 @@
         <div class="hero">
           <h1>Your portrait, quietly payable.</h1>
           <p class="subtitle">
-            Embed a standard UPI payment payload into any portrait using frequency-domain DCT watermarking. Visually imperceptible, decoded locally.
+            Hide a UPI ID inside any portrait as an invisible pattern. No QR code. Decoded on the device, from the saved file or a live camera.
           </p>
         </div>
 
@@ -160,20 +160,17 @@
               </div>
               <figcaption>
                 <span>FacePay Portrait</span>
-                <span class="badge badge-dark">DCT Embedded</span>
+                <span class="badge badge-dark">Hidden data</span>
               </figcaption>
             </figure>
           </div>
 
           <div class="card qr-payload-card">
-            <div class="qr-box">
-              <canvas id="canvas-qr" aria-label="Generated UPI QR code"></canvas>
-            </div>
             <div class="qr-details">
-              <span class="step-label">EMBEDDED UPI PAYLOAD</span>
-              <h3>Standard UPI QR Data</h3>
+              <span class="step-label">HIDDEN IN THE IMAGE</span>
+              <h3>No QR code, no visible mark</h3>
               <p class="qr-explain">
-                This QR payload is encoded into mid-frequency luminance blocks across the portrait — never overlaid on the face.
+                The text below is spread across the whole picture as an invisible pattern. It is read back from the saved file or a live camera. Not yet tested on a real phone camera.
               </p>
               <code id="upi-uri-display" class="mono-box"></code>
             </div>
@@ -184,9 +181,9 @@
       <!-- SCAN & PAY PANEL -->
       <section id="panel-scan" class="panel" role="tabpanel" aria-labelledby="tab-scan" hidden>
         <div class="hero">
-          <h1>Extract &amp; verify before paying.</h1>
+          <h1>Read, then confirm before paying.</h1>
           <p class="subtitle">
-            Upload a FacePay portrait to decode its embedded UPI payment information locally.
+            Read the UPI ID hidden in a FacePay portrait. It is not verified: confirm the recipient in your UPI app before paying.
           </p>
         </div>
 
@@ -204,7 +201,7 @@
                 <span id="camera-badge" class="camera-badge">Starting camera…</span>
               </div>
               <p class="notice-text">
-                Point camera at a FacePay portrait to auto-scan.
+                Point the camera at a FacePay portrait, hold it flat and fill the frame. Reading takes a few seconds.
               </p>
             </div>
 
@@ -215,7 +212,7 @@
                 <input id="scan-file-input" type="file" accept="image/*" hidden />
                 <div id="scan-drop-empty" class="dropzone-empty">
                   <p class="drop-title">Drop FacePay portrait here or <span class="link-text">browse</span></p>
-                  <p class="drop-hint">Lossless PNG recommended for reliable extraction</p>
+                  <p class="drop-hint">PNG recommended; resizing and light compression are fine</p>
                 </div>
                 <div id="scan-drop-preview" class="dropzone-preview hidden">
                   <img id="scan-thumb" alt="Uploaded FacePay image preview" />
@@ -261,7 +258,7 @@
 
             <label class="confirm-check">
               <input id="confirm-checkbox" type="checkbox" />
-              <span>I have verified the recipient name, UPI ID, and amount above.</span>
+              <span>The details above come from the image and are not verified. I will confirm the recipient in my UPI app.</span>
             </label>
 
             <div id="pay-error" class="alert alert-error hidden" role="alert"></div>

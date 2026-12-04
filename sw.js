@@ -1,4 +1,4 @@
-const CACHE_NAME = 'facepay-v3';
+const CACHE_NAME = 'facepay-v4';
 
 const APP_SHELL = [
   './',
@@ -8,7 +8,8 @@ const APP_SHELL = [
   './js/app.js',
   './js/upi.js',
   './js/qr.js',
-  './js/watermark.js',
+  './js/wm.js',
+  './js/worker.js',
   './assets/logo.svg',
   './assets/icon-192.png',
   './assets/icon-512.png',
